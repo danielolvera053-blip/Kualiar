@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Glass Bubble - Lupa Iridiscente</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+      font-family: system-ui, sans-serif;
+    }
+    #scene {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+    // ---------- Renderer ----------
+    const canvas = document.getElementById('scene');
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: true,
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    // ---------- Scene & Camera ----------
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+
+    const camera = new THREE.PerspectiveCamera(
+      35,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      100
+    );
+    camera.position.set(0, 0, 6);
+
+    // ---------- Environment (procedural to avoid external HDR) ----------
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+
+    function buildProceduralEnv() {
+      const size = 512;
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const ctx = c.getContext('2d');
+
+      // Dark base
+      ctx.fillStyle = '#050505';
+      ctx.fillRect(0, 0, size, size);
+
+      // Soft light spots - give the iridescent reflections something to grab
+      const spots = [
+        { x: 0.20, y: 0.30, r: 0.35, color: 'rgba(255, 220, 180, 0.9)' },
+        { x: 0.78, y: 0.40, r: 0.30, color: 'rgba(160, 200, 255, 0.8)' },
+        { x: 0.50, y: 0.75, r: 0.40, color: 'rgba(220, 180, 255, 0.7)' },
+        { x: 0.10, y: 0.80, r: 0.25, color: 'rgba(255, 180, 220, 0.6)' },
+        { x: 0.90, y: 0.10, r: 0.20, color: 'rgba(180, 255, 220, 0.6)' },
+      ];
+      spots.forEach((s) => {
+        const grad = ctx.createRadialGradient(
+          s.x * size, s.y * size, 0,
+          s.x * size, s.y * size, s.r * size
+        );
+        grad.addColorStop(0, s.color);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+      });
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const envMap = pmrem.fromEquirectangular(tex).texture;
+      tex.dispose();
+      return envMap;
+    }
+
+    const envMap = buildProceduralEnv();
+    scene.environment = envMap;
+
+    // ---------- Lights ----------
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+    keyLight.position.set(3, 4, 5);
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x88aaff, 1.4);
+    rimLight.position.set(-4, -2, -3);
+    scene.add(rimLight);
+
+    const fillLight = new THREE.PointLight(0xff99cc, 0.8, 20);
+    fillLight.position.set(-2, 3, 4);
+    scene.add(fillLight);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.15));
+
+    // ---------- Materials ----------
+    // Bubble: iridescent thin film glass
+    const bubbleMaterial = new THREE.MeshPhysicalMaterial({
+      transmission: 1.0,
+      thickness: 0.05,
+      roughness: 0.02,
+      metalness: 0.0,
+      ior: 1.45,
+      iridescence: 1.0,
+      iridescenceIOR: 1.8,
+      iridescenceThicknessRange: [200, 800],
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.0,
+      envMap,
+      envMapIntensity: 1.6,
+      transparent: true,
+      opacity: 1.0,
+      side: THREE.DoubleSide,
+    });
+
+    // Inner faceted glass: clear with subtle dispersion
+    const facetMaterial = new THREE.MeshPhysicalMaterial({
+      transmission: 0.95,
+      thickness: 0.5,
+      roughness: 0.05,
+      metalness: 0.0,
+      ior: 1.55,
+      iridescence: 0.6,
+      iridescenceIOR: 1.6,
+      iridescenceThicknessRange: [300, 700],
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMap,
+      envMapIntensity: 1.4,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      color: 0xfff5e6,
+    });
+
+    // Metal armature for the magnifier
+    const metalMaterial = new THREE.MeshPhysicalMaterial({
+      color: 0x1a1a1a,
+      metalness: 1.0,
+      roughness: 0.15,
+      envMap,
+      envMapIntensity: 1.2,
+    });
+
+    // ---------- Bubble ----------
+    const bubble = new THREE.Mesh(
+      new THREE.SphereGeometry(1.6, 128, 128),
+      bubbleMaterial
+    );
+    scene.add(bubble);
+
+    // ---------- Magnifying glass (faceted, inside bubble) ----------
+    const magnifier = new THREE.Group();
+
+    // Faceted lens disc — built from triangular wedges so it has flat planes
+    const lensGroup = new THREE.Group();
+    const lensRadius = 0.55;
+    const lensThickness = 0.12;
+    const segments = 12;
+
+    for (let i = 0; i < segments; i++) {
+      const a0 = (i / segments) * Math.PI * 2;
+      const a1 = ((i + 1) / segments) * Math.PI * 2;
+
+      const wedgeShape = new THREE.Shape();
+      wedgeShape.moveTo(0, 0);
+      wedgeShape.lineTo(Math.cos(a0) * lensRadius, Math.sin(a0) * lensRadius);
+      wedgeShape.lineTo(Math.cos(a1) * lensRadius, Math.sin(a1) * lensRadius);
+      wedgeShape.lineTo(0, 0);
+
+      const geom = new THREE.ExtrudeGeometry(wedgeShape, {
+        depth: lensThickness,
+        bevelEnabled: true,
+        bevelThickness: 0.015,
+        bevelSize: 0.015,
+        bevelSegments: 2,
+      });
+      geom.translate(0, 0, -lensThickness / 2);
+      const wedge = new THREE.Mesh(geom, facetMaterial);
+      lensGroup.add(wedge);
+    }
+    magnifier.add(lensGroup);
+
+    // Faceted lens rim — a torus made of segmented box pieces for that geometric look
+    const rimSegments = 16;
+    const rimRadius = lensRadius + 0.04;
+    for (let i = 0; i < rimSegments; i++) {
+      const a = (i / rimSegments) * Math.PI * 2;
+      const next = ((i + 1) / rimSegments) * Math.PI * 2;
+      const midA = (a + next) / 2;
+      const segLen = Math.hypot(
+        Math.cos(next) * rimRadius - Math.cos(a) * rimRadius,
+        Math.sin(next) * rimRadius - Math.sin(a) * rimRadius
+      );
+      const seg = new THREE.Mesh(
+        new THREE.BoxGeometry(segLen * 1.05, 0.05, lensThickness + 0.06),
+        metalMaterial
+      );
+      seg.position.set(Math.cos(midA) * rimRadius, Math.sin(midA) * rimRadius, 0);
+      seg.rotation.z = midA + Math.PI / 2;
+      magnifier.add(seg);
+    }
+
+    // Handle — a thin metal rod with a small faceted glass cap
+    const handleLength = 0.85;
+    const handle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.04, handleLength, 12),
+      metalMaterial
+    );
+    // Place the handle going down-right from the lens
+    const handleAngle = -Math.PI / 4; // 45° down-right
+    handle.position.set(
+      Math.cos(handleAngle) * (rimRadius + handleLength / 2),
+      Math.sin(handleAngle) * (rimRadius + handleLength / 2),
+      0
+    );
+    handle.rotation.z = handleAngle - Math.PI / 2;
+    magnifier.add(handle);
+
+    // Handle cap — faceted octahedron
+    const cap = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.11, 0),
+      facetMaterial
+    );
+    cap.position.set(
+      Math.cos(handleAngle) * (rimRadius + handleLength + 0.05),
+      Math.sin(handleAngle) * (rimRadius + handleLength + 0.05),
+      0
+    );
+    magnifier.add(cap);
+
+    // Cross-brace inside the lens (the diagonal facet lines visible in the reference)
+    const braceGeom = new THREE.BoxGeometry(lensRadius * 2 * 0.98, 0.015, lensThickness * 0.6);
+    const brace1 = new THREE.Mesh(braceGeom, metalMaterial);
+    brace1.rotation.z = Math.PI / 4;
+    magnifier.add(brace1);
+    const brace2 = new THREE.Mesh(braceGeom, metalMaterial);
+    brace2.rotation.z = -Math.PI / 4;
+    magnifier.add(brace2);
+
+    // Slight initial tilt for a 3/4 view
+    magnifier.rotation.x = 0.15;
+    magnifier.rotation.y = -0.25;
+    magnifier.scale.setScalar(0.85);
+    scene.add(magnifier);
+
+    // ---------- Postprocessing (bloom for that glow) ----------
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.55, // strength
+      0.85, // radius
+      0.25  // threshold
+    );
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+
+    // ---------- Resize ----------
+    window.addEventListener('resize', () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      composer.setSize(w, h);
+    });
+
+    // ---------- Pointer parallax ----------
+    const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
+    window.addEventListener('pointermove', (e) => {
+      pointer.tx = (e.clientX / window.innerWidth - 0.5) * 2;
+      pointer.ty = (e.clientY / window.innerHeight - 0.5) * 2;
+    });
+
+    // ---------- Animation ----------
+    const clock = new THREE.Clock();
+    function tick() {
+      const t = clock.getElapsedTime();
+
+      // Smoothed pointer
+      pointer.x += (pointer.tx - pointer.x) * 0.05;
+      pointer.y += (pointer.ty - pointer.y) * 0.05;
+
+      // Bubble: slow gentle rotation + slight breathing
+      bubble.rotation.y = t * 0.15 + pointer.x * 0.3;
+      bubble.rotation.x = pointer.y * 0.2;
+      const breathe = 1 + Math.sin(t * 0.8) * 0.015;
+      bubble.scale.setScalar(breathe);
+
+      // Magnifier rotates inside
+      magnifier.rotation.y = t * 0.45 + pointer.x * 0.4;
+      magnifier.rotation.x = 0.15 + Math.sin(t * 0.6) * 0.1 + pointer.y * 0.25;
+
+      // Subtle camera drift
+      camera.position.x = pointer.x * 0.15;
+      camera.position.y = -pointer.y * 0.15;
+      camera.lookAt(0, 0, 0);
+
+      composer.render();
+      requestAnimationFrame(tick);
+    }
+    tick();
+  </script>
+</body>
+</html>
